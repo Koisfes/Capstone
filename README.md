@@ -1,13 +1,29 @@
 # Capstone-F25-4
 
 ## Initial Requirements
-- It is highly recommended to run everything on a Linux VM server
-- Make sure you have Docker and Docker Compose installed on your machine
 
-1) Install required packages
+### MAKE SURE YOU ARE RUNNING PYTHON 3.8
+
+- It is highly recommended to run everything on a Linux VM
+- Make sure you have Docker, Docker Compose, and Python installed on your machine
+
+1) Install and unzip the AI model
+- from `https://github.com/fishial/fish-identification?tab=readme-ov-file` install the ConvNeXt Tiny fish classification model into the models/ folder
+
+- then:
+`unzip models/fish_classification.zip -d models/fish_classification`
+
+2) Create virtual environment and install required packages
+- Ensure you are on python 3.8 here
+Run the following commands:
+`python3.8 -m venv venv`
+`source venv/bin/activate`
 `pip install -r requirements.txt`
 
-2) Install fish detection packages in 'models' folder
-NOTE: DO NOT EVER PUSH THE MODELS TO THE REPOSITORY
+3) Use classify_fish.py
+- Place a picture of a fish you want to classify in test_images/{image}
+- run the classify_fish.py script to get the name of the species
+`python scripts/classify_fish.py {path to your fish image}`
 
+# For future use, not yet
 3) Run `docker compose up -d`

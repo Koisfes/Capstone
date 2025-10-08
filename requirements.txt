@@ -1,9 +1,26 @@
-opencv
+opencv-python==4.1.2.30
 numpy>=1.15
 pycocotools>=2.0.2
 pillow==7.1.1
-Shapely
+Shapely>=1.7
 pyyaml==5.1
 https://download.pytorch.org/whl/cpu/torch-2.0.1%2Bcpu-cp38-cp38-linux_x86_64.whl
 https://download.pytorch.org/whl/cpu/torchvision-0.15.2%2Bcpu-cp38-cp38-linux_x86_64.whl
 https://pypi.tuna.tsinghua.edu.cn/packages/9c/6f/220c45977e6f85cbe63cd978c5cb774aa7c71ef9fb52b45f69c2611af010/opencv_python-4.1.2.30-cp38-cp38-manylinux1_x86_64.whl
+
+# PyTorch + Vision (CPU-compatible versions)
+torch>=1.10.2,<=2.2.0
+torchvision>=0.11.3,<=0.17.0
+
+# Core dependencies
+numpy>=1.19.2,<2.0.0
+Pillow>=8.4.0
+scipy>=1.6.0
+joblib>=1.0.0
+opencv-python-headless>=4.5.3.56  # use headless for server/WSL
+
+# Optional GPU indexing / embedding library (CPU fallback installed if no GPU)
+faiss-cpu>=1.7.3
+
+# EMA utility (for model averaging)
+torch-ema>=0.2
