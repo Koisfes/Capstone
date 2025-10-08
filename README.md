@@ -2,6 +2,7 @@
 
 ## Initial Requirements
 - It is highly recommended to run everything on a Linux VM server
+- Make sure you have Docker and Docker Compose installed on your machine
 
 1) Install required packages
 `pip install -r requirements.txt`
