@@ -1,25 +1,22 @@
 import logging
 import time
-from collections import defaultdict, Counter
+from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, List, Tuple, Union
 
 import faiss
-import joblib
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torchvision.models import convnext_tiny
-
+from torchvision import transforms
+from torchvision.models import convnext_tiny, ConvNeXt_Tiny_Weights
 from PIL import Image
-from scipy.stats import entropy
 from sklearn.metrics import pairwise_distances
 from torch_ema import ExponentialMovingAverage
-from torchvision import transforms
 
-# Setup Logger
+# ---------------- Logger ----------------
 logger = logging.getLogger("EmbeddingClassifier")
 if not logger.handlers:
     handler = logging.StreamHandler()
@@ -29,6 +26,7 @@ if not logger.handlers:
     handler.setFormatter(formatter)
     logger.addHandler(handler)
 
+# ---------------- Dataclass ----------------
 @dataclass
 class PredictionResult:
     name: str
@@ -38,6 +36,7 @@ class PredictionResult:
     image_id: int
     annotation_id: int
     drawn_fish_id: int
+
 
 @contextmanager
 def use_ema_params(model, ema):
@@ -49,56 +48,94 @@ def use_ema_params(model, ema):
         for param, orig in zip(model.parameters(), original_params):
             param.data.copy_(orig)
 
+
+# ---------------- Main Class ----------------
 class EmbeddingClassifier:
+    """
+    Loads the classification model and dataset once, then reuses both across inferences.
+    """
+
+    # Static caches (shared across all instances)
+    _cached_data = None
+    _cached_model_state = None
+    _cached_ema_state = None
+    _cached_centroids = None
+
     def __init__(self, config: Dict):
         logger.setLevel(getattr(logging, config.get('log_level', 'INFO').upper()))
-        self._load_data(config["dataset"]["path"])
-
-        self.dim = self.db_embeddings.shape[1]
-        self._prepare_centroids()
-
-        logger.info("Initializing EmbeddingClassifier...")
-
+        dataset_path = config["dataset"]["path"]
+        model_path = config["model"]["path"]
         self.device = config["model"].get("device", "cpu")
-        self._load_model(config["model"]["path"])
 
-        self.transform = transforms.Compose([
-            transforms.Resize((224, 224), Image.BILINEAR),
-            transforms.ToTensor(),
-            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
-        ])
+        # ------------- Dataset cache -------------
+        if EmbeddingClassifier._cached_data is None:
+            logger.info(f"Loading dataset (first time) from {dataset_path}")
+            data = torch.load(dataset_path)
+            EmbeddingClassifier._cached_data = data
+        else:
+            logger.debug("Reusing cached dataset from memory.")
+            data = EmbeddingClassifier._cached_data
 
-        # Create ID to label mapping
-        self.id_to_label = {internal_id: self.keys[internal_id]['label'] for internal_id in self.keys}
-
-        logger.info("EmbeddingClassifier initialized successfully.")
-
-    def _load_model(self, checkpoint_path: str):
-        state_dict = torch.load(checkpoint_path, map_location=self.device)
-        self.model = StableEmbeddingModel(embedding_dim=256, num_classes=639, pretrained=True, freeze_backbone=True)
-        self.model.load_state_dict(state_dict['model_state_dict'])
-        self.model.to(self.device)
-        self.model.eval()
-
-        self.ema = ExponentialMovingAverage(self.model.parameters(), decay=0.995)
-        self.ema.load_state_dict(state_dict['ema_state_dict'])
-
-        logger.info(f"Torch model loaded from {checkpoint_path}")
-        return self.model
-
-    def _load_data(self, dataset_path: str):
-        data = torch.load(dataset_path)
         self.db_embeddings = data['embeddings'].numpy().astype("float32")
         self.db_labels = np.array(data['labels'])
         self.image_ids = data['image_id']
         self.annotation_ids = data['annotation_id']
         self.drawn_fish_ids = data['drawn_fish_id']
         self.keys = data['labels_keys']
-        self.label_to_species_id = {
-            v['label']: v['species_id'] for v in self.keys.values()
-        }
-        logger.info(f"Dataset loaded from {dataset_path}")
+        self.label_to_species_id = {v['label']: v['species_id'] for v in self.keys.values()}
 
+        self.dim = self.db_embeddings.shape[1]
+
+        # ------------- Centroid cache -------------
+        if EmbeddingClassifier._cached_centroids is None:
+            logger.info("Preparing centroids (first time).")
+            unique_labels = np.unique(self.db_labels)
+            label_to_centroid = {}
+            for label in unique_labels:
+                class_embs = self.db_embeddings[self.db_labels == label]
+                centroid = np.mean(class_embs, axis=0)
+                centroid /= (np.linalg.norm(centroid) + 1e-10)
+                label_to_centroid[label] = centroid
+            centroids = {
+                "matrix": np.stack([label_to_centroid[l] for l in label_to_centroid]),
+                "labels": list(label_to_centroid.keys())
+            }
+            EmbeddingClassifier._cached_centroids = centroids
+        else:
+            logger.debug("Reusing cached centroids.")
+
+        self.centroid_matrix = EmbeddingClassifier._cached_centroids["matrix"]
+        self.centroid_labels = EmbeddingClassifier._cached_centroids["labels"]
+
+        # ------------- Model cache -------------
+        if EmbeddingClassifier._cached_model_state is None:
+            logger.info(f"Loading model weights (first time) from {model_path}")
+            state_dict = torch.load(model_path, map_location=self.device)
+            EmbeddingClassifier._cached_model_state = state_dict['model_state_dict']
+            EmbeddingClassifier._cached_ema_state = state_dict.get('ema_state_dict', None)
+        else:
+            logger.debug("Reusing cached model weights.")
+
+        self.model = StableEmbeddingModel(embedding_dim=256, num_classes=639, pretrained=True, freeze_backbone=True)
+        self.model.load_state_dict(EmbeddingClassifier._cached_model_state)
+        self.model.to(self.device)
+        self.model.eval()
+
+        self.ema = ExponentialMovingAverage(self.model.parameters(), decay=0.995)
+        if EmbeddingClassifier._cached_ema_state:
+            self.ema.load_state_dict(EmbeddingClassifier._cached_ema_state)
+
+        # ------------- Transform setup -------------
+        self.transform = transforms.Compose([
+            transforms.Resize((224, 224), Image.BILINEAR),
+            transforms.ToTensor(),
+            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+        ])
+
+        self.id_to_label = {internal_id: self.keys[internal_id]['label'] for internal_id in self.keys}
+        logger.info("EmbeddingClassifier initialized (cached mode).")
+
+    # ---------------- Inference ----------------
     def __call__(self, img: Union[np.ndarray, List[np.ndarray]]):
         if isinstance(img, np.ndarray):
             return self.inference_numpy(img)
@@ -124,7 +161,6 @@ class EmbeddingClassifier:
         fc_indices = torch.argmax(fc_logits, dim=1)
 
         output = self.get_top_neighbors_from_embeddings(embeddings)
-        logger.debug(f"Inference output: {output}")
 
         for i, (item, arc_idx, fc_idx) in enumerate(zip(output, archead_indices, fc_indices)):
             arc_label = self.id_to_label[arc_idx.item()]
@@ -143,31 +179,20 @@ class EmbeddingClassifier:
         for single_fish in class_results:
             fish_results = []
             for label, data in single_fish.items():
-                index = data["index"]
+                idx = data["index"]
                 fish_results.append(PredictionResult(
                     name=label,
-                    species_id=self.label_to_species_id[label],
+                    species_id=self.label_to_species_id.get(label, -1),
                     distance=data['similarity'],
                     accuracy=data['similarity'] / data['times'],
-                    image_id=self.image_ids[index] if index is not None else None,
-                    annotation_id=self.annotation_ids[index] if index is not None else None,
-                    drawn_fish_id=self.drawn_fish_ids[index] if index is not None else None,
+                    image_id=self.image_ids[idx] if idx is not None else None,
+                    annotation_id=self.annotation_ids[idx] if idx is not None else None,
+                    drawn_fish_id=self.drawn_fish_ids[idx] if idx is not None else None,
                 ))
             results.append(fish_results)
         return results
 
-    def _prepare_centroids(self):
-        unique_labels = np.unique(self.db_labels)
-        self.label_to_centroid = {}
-        for label in unique_labels:
-            class_embs = self.db_embeddings[self.db_labels == label]
-            centroid = np.mean(class_embs, axis=0)
-            centroid /= (np.linalg.norm(centroid) + 1e-10)
-            self.label_to_centroid[label] = centroid
-
-        self.centroid_matrix = np.stack([self.label_to_centroid[label] for label in self.label_to_centroid])
-        self.centroid_labels = list(self.label_to_centroid.keys())
-
+    # ---------------- Search ----------------
     def get_top_neighbors_from_embeddings(
         self,
         query_embeddings: Union[np.ndarray, torch.Tensor],
@@ -177,7 +202,7 @@ class EmbeddingClassifier:
         neighbor_threshold: float = 0.8
     ) -> List[Dict[str, Dict[str, Union[float, int, None]]]]:
         start_time = time.time()
-        logger.info(f"Starting search over {len(query_embeddings)} embeddings")
+        logger.debug(f"Starting search over {len(query_embeddings)} embeddings")
 
         if isinstance(query_embeddings, torch.Tensor):
             query_embeddings = query_embeddings.cpu().numpy().astype("float32")
@@ -203,23 +228,24 @@ class EmbeddingClassifier:
             selected_indices = np.where(class_mask)[0]
 
             if len(selected_embeddings) == 0:
-                results.append({"top_neighbors": [], "centroid_scores": centroid_scores})
+                results.append({})
                 continue
 
             faiss_index = faiss.IndexFlatIP(self.dim)
             faiss_index.add(selected_embeddings)
-            distances, indices = faiss_index.search(query_emb.reshape(1, -1), min(topk_neighbors, len(selected_embeddings)))
+            distances, indices = faiss_index.search(query_emb.reshape(1, -1),
+                                                    min(topk_neighbors, len(selected_embeddings)))
 
             score_map = defaultdict(lambda: {'index': None, 'similarity': 0.0, 'times': 0})
             for rank, idx in enumerate(indices[0]):
                 label = selected_labels[idx]
                 sim = distances[0][rank]
-                original_idx = selected_indices[idx]
+                orig_idx = selected_indices[idx]
                 if sim >= neighbor_threshold:
                     score_map[label]['similarity'] += sim
                     score_map[label]['times'] += 1
                     if score_map[label]['index'] is None:
-                        score_map[label]['index'] = original_idx
+                        score_map[label]['index'] = orig_idx
 
             for label, sim in centroid_scores.items():
                 if label not in score_map:
@@ -227,9 +253,11 @@ class EmbeddingClassifier:
 
             results.append(score_map)
 
-        logger.info(f"Completed in {time.time() - start_time:.2f} seconds")
+        logger.debug(f"Completed in {time.time() - start_time:.2f} seconds")
         return results
 
+
+# ---------------- Supporting modules ----------------
 class AttentionPooling(nn.Module):
     def __init__(self, in_channels):
         super().__init__()
@@ -265,38 +293,32 @@ class ArcFaceHead(nn.Module):
 class StableEmbeddingModel(nn.Module):
     def __init__(self, embedding_dim=256, num_classes=639, pretrained=True, freeze_backbone=True):
         super().__init__()
-        self.backbone = convnext_tiny(pretrained=pretrained)
+        weights = ConvNeXt_Tiny_Weights.IMAGENET1K_V1 if pretrained else None
+        self.backbone = convnext_tiny(weights=weights)
 
         if freeze_backbone:
-            for param in self.backbone.parameters():
-                param.requires_grad = False
+            for p in self.backbone.parameters():
+                p.requires_grad = False
 
         self.pooling = AttentionPooling(in_channels=768)
         self.embeddings = nn.Linear(768, embedding_dim)
-
         self.fc_parallel = nn.Linear(768, num_classes)
         self.arcface = ArcFaceHead(embedding_dim, num_classes)
 
     def unfreeze_backbone(self):
-        for param in self.backbone.parameters():
-            param.requires_grad = True
+        for p in self.backbone.parameters():
+            p.requires_grad = True
 
     def forward(self, x, labels=None):
-        x = self.backbone.features(x)            # (B, C, H, W)
-        pooled = self.pooling(x)                 # (B, 768)
-
+        x = self.backbone.features(x)
+        pooled = self.pooling(x)
         fc_logits = self.fc_parallel(pooled)
         emb = self.embeddings(pooled)
         emb_norm = F.normalize(emb, p=2, dim=1)
-
-        if labels is not None:
-            arc_logits = self.arcface(emb_norm, labels)
-        else:
-            arc_logits = self.arcface(emb_norm)
+        arc_logits = self.arcface(emb_norm, labels) if labels is not None else self.arcface(emb_norm)
 
         if not self.training:
             arc_logits = F.softmax(arc_logits, dim=1)
             fc_logits = F.softmax(fc_logits, dim=1)
 
         return emb_norm, arc_logits, fc_logits
-

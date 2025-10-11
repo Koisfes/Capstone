@@ -15,6 +15,15 @@
 
 2) Create virtual environment and install required packages
 - Ensure you are on python 3.8 here
+
+'''
+sudo apt update
+sudo apt install software-properties-common -y
+sudo add-apt-repository ppa:deadsnakes/ppa -y
+sudo apt update
+sudo apt install python3.8 python3.8-venv python3.8-dev -y
+'''
+  
 Run the following commands:
 `python3.8 -m venv venv`
 `source venv/bin/activate`
@@ -23,7 +32,9 @@ Run the following commands:
 3) Use classify_fish.py
 - Place a picture of a fish you want to classify in test_images/{image}
 - run the classify_fish.py script to get the name of the species
-`python scripts/classify_fish.py {path to your fish image}`
+`python main.py {path to your fish image}`
 
 # For future use, not yet
 3) Run `docker compose up -d`
+
+
