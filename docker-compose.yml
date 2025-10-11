@@ -1,0 +1,13 @@
+services:
+  fish-pipeline:
+    container_name: detection-pipeline
+    image: registry.gitlab.com/pickgamers721/capstone-f25-4:1.0.0
+    command: ["python", "watch_and_infer.py"]
+    volumes:
+      - ./inbox:/app/inbox
+      - ./processed:/app/processed
+      - ./failed:/app/failed
+      - ./temp_crops:/app/temp_crops
+      - ./output:/app/output
+      - ./models:/app/models
+    restart: unless-stopped
