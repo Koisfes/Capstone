@@ -3,6 +3,17 @@
 ## Initial Requirements
 
 ### MAKE SURE YOU ARE RUNNING PYTHON 3.8
+### MAKE SURE YOU PULLED OUR LFS FILES
+```
+# Install Git LFS if not already installed
+sudo apt-get install git-lfs -y
+
+# Enable LFS for your user
+git lfs install
+
+# Pull actual binary files for this repo
+git lfs pull
+```
 
 - It is highly recommended to run everything on a Linux VM
 - Make sure you have Docker, Docker Compose, and Python installed on your machine
@@ -16,13 +27,13 @@
 2) Create virtual environment and install required packages
 - Ensure you are on python 3.8 here
 
-'''
+```
 sudo apt update
 sudo apt install software-properties-common -y
 sudo add-apt-repository ppa:deadsnakes/ppa -y
 sudo apt update
 sudo apt install python3.8 python3.8-venv python3.8-dev -y
-'''
+```
   
 Run the following commands:
 `python3.8 -m venv venv`
