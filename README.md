@@ -40,6 +40,6 @@ failed - images that were failed to be indentified
 processed - images that were successfully indeitified
 temp - temporary images for current run
 
-# Next work
-Still need to implement scientific name --> common name --> dangerous or not
+# If running through WSL, you need to share camera
+usbipd attach --wsl --busid 2-3
 

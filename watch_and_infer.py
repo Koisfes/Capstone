@@ -4,6 +4,7 @@ import time
 import csv
 import traceback
 from datetime import datetime
+import json
 from typing import List, Tuple
 
 import warnings
@@ -64,31 +65,63 @@ def append_all_csv(rows: List[List[str]]):
         w.writerows(rows)
 
 def print_summary(rows: List[List[str]]):
-    # rows: [Timestamp, SourceImage, CropFile, ScientificName, Dangerous]
+    """
+    Pretty-prints a summary table of detected fish.
+    rows = [Timestamp, SourceImage, CropFile, ScientificName, CommonName, Dangerous]
+    """
+    if not rows:
+        print("\n⚠️  No detections to display.")
+        return
+
     table = [
-        [os.path.basename(r[1]), os.path.basename(r[2]), r[3], r[4]]
+        [
+            os.path.basename(r[1]),  # Image
+            os.path.basename(r[2]),  # Crop
+            r[3],                    # Scientific Name
+            r[4],                    # Common Name
+            r[5]                     # Dangerous
+        ]
         for r in rows
     ]
-    print("\n=== Classification Summary (latest image) ===")
-    print(tabulate(table, headers=["Image", "Crop", "Scientific Name", "Dangerous"], tablefmt="fancy_grid"))
+
+    print("\n=== 🐠 Classification Summary (latest image) ===")
+    print(
+        tabulate(
+            table,
+            headers=["Image", "Crop", "Scientific Name", "Common Name", "Dangerous"],
+            tablefmt="fancy_grid"
+        )
+    )
 
 def process_one_image(detector, image_path: str) -> Tuple[List[List[str]], int]:
     """
     Detects & classifies all fish in the image.
     Returns (csv_rows, num_detected).
-    csv_rows rows = [Timestamp, SourceImage, CropFile, ScientificName, Dangerous]
+    csv_rows rows = [Timestamp, SourceImage, CropFile, ScientificName, CommonName, Dangerous]
     """
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     stem = os.path.splitext(os.path.basename(image_path))[0]
     per_image_crops_dir = os.path.join(CROPS_ROOT, f"{stem}_{int(time.time())}")
     ensure_dir(per_image_crops_dir)
 
+    # Load metadata once
+    with open("data/fish_metadata.json", "r") as f:
+        fish_metadata = json.load(f)
+
     # Detect and crop (store crops under per-image directory)
     crop_paths = detect_and_crop(detector, image_path, output_dir=per_image_crops_dir)
     rows = []
+
     for crop in crop_paths:
-        species, danger = classify_image(crop)
-        rows.append([ts, image_path, crop, species, danger])
+        species, _ = classify_image(crop)
+        meta = fish_metadata.get(species, {
+            "scientific_name": species,
+            "common_name": "Unknown",
+            "dangerous": "Unknown"
+        })
+        common_name = meta.get("common_name", "Unknown")
+        dangerous = meta.get("dangerous", "Unknown")
+        rows.append([ts, image_path, crop, species, common_name, dangerous])
 
     return rows, len(crop_paths)
 
