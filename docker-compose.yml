@@ -6,6 +6,15 @@ services:
     image: registry.gitlab.com/pickgamers721/capstone-f25-4:1.0.0
     command: ["python", "watch_and_infer.py"]
     volumes:
-      - .:/
+      - .:/app
+    restart: unless-stopped
+    working_dir: /app
+
+  auto-capture:
+    container_name: auto-capture
+    image: registry.gitlab.com/pickgamers721/capstone-f25-4:1.0.0
+    command: ["python", "scripts/auto_capture.py"]
+    volumes:
+      - .:/app
     restart: unless-stopped
     working_dir: /app
