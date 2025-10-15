@@ -1,105 +1,85 @@
 import cv2
 import os
 import time
-import shutil
-import glob
-from datetime import datetime
+import datetime
+import subprocess
 
-# ==========================
-# CONFIGURATION
-# ==========================
-INBOX_DIR = "inbox"
-TEST_IMAGES_DIR = "test_images"  # used if no webcam found
-CAPTURE_INTERVAL = 5  # seconds between frames
-MAX_IMAGES = 200  # optional limit to prevent clutter
-SAVE_FORMAT = "jpg"  # jpg/png acceptable
-RESOLUTION = (640, 480)  # reduce load for small boards
-
-# ==========================
-# SETUP
-# ==========================
+INBOX_DIR = os.path.join(os.getcwd(), "inbox")
 os.makedirs(INBOX_DIR, exist_ok=True)
-if not os.path.exists(TEST_IMAGES_DIR):
-    os.makedirs(TEST_IMAGES_DIR)
 
-def timestamped_filename():
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return f"capture_{ts}.{SAVE_FORMAT}"
+def list_camera_formats():
+    """Use v4l2-ctl to print supported camera formats and resolutions."""
+    try:
+        print("\n[INFO] Listing available camera formats:")
+        subprocess.run(["v4l2-ctl", "--list-formats-ext"], check=False)
+    except Exception:
+        print("[WARN] Could not list camera formats (v4l2-ctl not installed).")
 
-# ==========================
-# MAIN CAPTURE LOOP
-# ==========================
-def capture_from_camera():
+def try_open_camera(index=0):
+    """Try multiple codecs/backends until one works."""
     print("[INFO] Attempting to open webcam...")
-    cap = cv2.VideoCapture(0)
 
-    if not cap.isOpened():
-        print("[WARN] Webcam not found or cannot be opened. Switching to test image mode.")
-        cap.release()
-        return False
+    # Try several backend combinations
+    backends = [cv2.CAP_V4L2, cv2.CAP_ANY]
+    fourccs = [cv2.VideoWriter_fourcc(*'MJPG'),
+               cv2.VideoWriter_fourcc(*'YUYV'),
+               0]
 
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, RESOLUTION[0])
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, RESOLUTION[1])
-    cap.set(cv2.CAP_PROP_FPS, 10)
+    for backend in backends:
+        for fourcc in fourccs:
+            print(f"[INFO] Trying backend={backend}, fourcc={fourcc}...")
+            cap = cv2.VideoCapture(index, backend)
+            cap.set(cv2.CAP_PROP_FOURCC, fourcc)
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            time.sleep(1.0)
 
-    print("[INFO] Webcam opened successfully.")
-    print("[INFO] Starting automatic capture loop. Press Ctrl+C to stop.")
+            if cap.isOpened():
+                ret, frame = cap.read()
+                if ret and frame is not None:
+                    print(f"[SUCCESS] Opened camera with backend={backend}, fourcc={fourcc}")
+                    return cap
+                else:
+                    print(f"[WARN] Camera opened but no valid frame (backend={backend}, fourcc={fourcc})")
+            cap.release()
+    return None
+
+def main():
+    print("🎥 Starting automatic capture loop...")
+
+    list_camera_formats()
+
+    cap = try_open_camera()
+    if not cap:
+        print("❌ Could not open any working webcam configuration.")
+        return
+
+    print("[INFO] Warming up camera...")
+    time.sleep(2.0)
 
     try:
         while True:
             ret, frame = cap.read()
-            if not ret:
+            if not ret or frame is None:
                 print("[WARN] Frame not captured properly.")
-                time.sleep(1)
+                time.sleep(0.5)
                 continue
 
-            filename = os.path.join(INBOX_DIR, timestamped_filename())
-            cv2.imwrite(filename, frame)
-            print(f"[SAVE] {filename}")
+            # Save every few seconds
+            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"capture_{timestamp}.jpg"
+            path = os.path.join(INBOX_DIR, filename)
+            cv2.imwrite(path, frame)
+            print(f"[INFO] Saved: {path}")
 
-            # Optional cleanup (to avoid inbox overflow)
-            existing = sorted(glob.glob(os.path.join(INBOX_DIR, f"*.{SAVE_FORMAT}")))
-            if len(existing) > MAX_IMAGES:
-                for old in existing[:-MAX_IMAGES]:
-                    os.remove(old)
+            time.sleep(5)
 
-            time.sleep(CAPTURE_INTERVAL)
     except KeyboardInterrupt:
-        print("\n[STOP] Capture loop interrupted by user.")
+        print("🛑 Stopping capture loop")
+
     finally:
         cap.release()
         cv2.destroyAllWindows()
-    return True
-
-
-# ==========================
-# FALLBACK: TEST IMAGE MODE
-# ==========================
-def test_image_mode():
-    print("[INFO] Using test image mode (no webcam available).")
-    while True:
-        test_images = glob.glob(os.path.join(TEST_IMAGES_DIR, "*"))
-        if not test_images:
-            print("[WARN] No test images found. Add some to 'test_images/' folder.")
-            time.sleep(5)
-            continue
-
-        src = test_images[int(time.time()) % len(test_images)]
-        dest = os.path.join(INBOX_DIR, timestamped_filename())
-        shutil.copy(src, dest)
-        print(f"[COPY] {src} → {dest}")
-        time.sleep(CAPTURE_INTERVAL)
-
-
-# ==========================
-# ENTRY POINT
-# ==========================
-def main():
-    print("[INFO] Starting capture service...")
-    success = capture_from_camera()
-    if not success:
-        test_image_mode()
-
 
 if __name__ == "__main__":
     main()

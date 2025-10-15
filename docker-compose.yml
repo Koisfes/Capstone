@@ -16,5 +16,9 @@ services:
     command: ["python", "scripts/auto_capture.py"]
     volumes:
       - .:/app
+    devices:
+      - /dev/video0:/dev/video0
+    group_add:
+      - video
     restart: unless-stopped
     working_dir: /app
