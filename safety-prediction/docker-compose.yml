@@ -1,0 +1,10 @@
+version: "3.8"
+
+services:
+  diver_predictor:
+    image: tensorflow/tensorflow:latest
+    container_name: diver_predictor
+    volumes:
+      - .:/app
+    working_dir: /app
+    command: python3 predict.py
