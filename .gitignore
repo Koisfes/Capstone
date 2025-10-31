@@ -1,0 +1,10 @@
+#models/*
+venv/
+__pycache__/
+results/
+temp_crops
+output
+processed
+failed
+inbox
+training_data
