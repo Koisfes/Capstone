@@ -7,10 +7,10 @@ from tensorflow.keras.layers import Input, Dense, LSTM, Conv1D, Dropout, LayerNo
 from tensorflow.keras.optimizers import Adam
 from tensorflow.keras.utils import to_categorical
 
-X = np.load('X_sequences.npy')
-Y_forecast = np.load('Y_forecast.npy')
-Y_danger = np.load('Y_danger.npy')
-Y_phase = np.load('Y_phase.npy')
+X = np.load('training_data/X_sequences.npy')
+Y_forecast = np.load('training_data/Y_forecast.npy')
+Y_danger = np.load('training_data/Y_danger.npy')
+Y_phase = np.load('training_data/Y_phase.npy')
 
 Y_danger_cat = to_categorical(Y_danger)
 Y_phase_cat = to_categorical(Y_phase)
